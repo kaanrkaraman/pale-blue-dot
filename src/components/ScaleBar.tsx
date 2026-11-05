@@ -26,7 +26,7 @@ export function ScaleBar() {
       } else {
         const cam3d = (window as any).__planetsi_camera_distance;
         if (!cam3d) return;
-        const screenH = window.innerHeight - 50;
+        const screenH = document.querySelector(".scene")?.clientHeight ?? window.innerHeight;
         const visibleHeightKm = 2 * cam3d * TAN_HALF_FOV * 1_000_000;
         kmPerPx = visibleHeightKm / screenH;
       }
@@ -49,7 +49,7 @@ export function ScaleBar() {
   }, []);
 
   return (
-    <div className="scale-bar">
+    <div className="scene-overlay scale-bar">
       <div className="scale-bar-line" style={{ width: barWidth }} />
       <div className="scale-bar-label">{label}</div>
     </div>

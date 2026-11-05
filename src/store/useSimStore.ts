@@ -44,7 +44,6 @@ interface SimStore {
   showEclipticPlane: boolean;
   showFullOrbits: boolean;
   showComets: boolean;
-  leftPanelOpen: boolean;
   rightPanelOpen: boolean;
 
   // Derived
@@ -76,7 +75,6 @@ interface SimStore {
   setSpeed: (speed: number) => void;
   resetToNow: () => void;
   stepTime: (days: number) => void;
-  toggleLeftPanel: () => void;
   toggleRightPanel: () => void;
   tick: (dtReal: number) => void;
   init: (system?: SystemDefinition) => void;
@@ -133,7 +131,6 @@ export const useSimStore = create<SimStore>((set, get) => ({
   showEclipticPlane: true,
   showFullOrbits: false,
   showComets: false,
-  leftPanelOpen: true,
   rightPanelOpen: true,
 
   activeBodies: computeActiveBodies(SOLAR_SYSTEM),
@@ -243,7 +240,6 @@ export const useSimStore = create<SimStore>((set, get) => ({
     }));
   },
 
-  toggleLeftPanel: () => set((s) => ({ leftPanelOpen: !s.leftPanelOpen })),
   toggleRightPanel: () => set((s) => ({ rightPanelOpen: !s.rightPanelOpen })),
 
   tick: (dtReal: number) => {

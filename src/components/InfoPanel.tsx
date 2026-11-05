@@ -4,6 +4,8 @@ import { getBodyDescription } from "../core/descriptions";
 import type { BodyState, CelestialBodyData } from "../core/types";
 import { useSimStore } from "../store";
 import { formatDegrees, formatDistance, formatMass, formatPeriod } from "../utils/format";
+import { LineChart, OrbitDiagram, sampleOrbit } from "./OrbitCharts";
+import { TargetPicker } from "./TargetPicker";
 
 interface InfoSnapshot {
   selectedBodyId: string;
@@ -14,6 +16,7 @@ interface InfoSnapshot {
   sunDistance: number | null;
   childDistances: { name: string; distance: number }[];
   centerBodyId: string;
+  simTime: number;
 }
 
 function selectInfo(s: ReturnType<typeof useSimStore.getState>): InfoSnapshot {
@@ -52,6 +55,7 @@ function selectInfo(s: ReturnType<typeof useSimStore.getState>): InfoSnapshot {
     sunDistance,
     childDistances,
     centerBodyId: s.system.centerBodyId,
+    simTime: s.simTime,
   };
 }
 
@@ -142,9 +146,6 @@ const LAYER_DEFINITIONS: LayerInfo[] = [
 
 export function InfoPanel() {
   const info = useInfoStore();
-  const [infoPanelOpen, setInfoPanelOpen] = useState(true);
-  const rightPanelOpen = useSimStore((s) => s.rightPanelOpen);
-  const toggleRightPanel = useSimStore((s) => s.toggleRightPanel);
   const showAsteroidBelt = useSimStore((s) => s.showAsteroidBelt);
   const showKuiperBelt = useSimStore((s) => s.showKuiperBelt);
   const showHeliosphere = useSimStore((s) => s.showHeliosphere);
@@ -161,36 +162,23 @@ export function InfoPanel() {
   };
   const activeLayers = LAYER_DEFINITIONS.filter((l) => activeLayerStates[l.id]);
 
-  if (!rightPanelOpen) {
-    return (
-      <div className="panel-expand right-expand" onClick={toggleRightPanel}>
-        <span className="expand-icon">«</span>
-      </div>
-    );
-  }
-
   const body = info.body;
-  if (!body) return <div className="right-panel-stack"><div className="panel right-panel-top" /><div className="panel right-panel-bottom" /></div>;
+  if (!body) return null;
 
   const bodyDescription = getBodyDescription(body.id);
   const state = info.bodyState;
   const orbit = body.orbit;
   const isHyperbolic = orbit ? orbit.eccentricity >= 1.0 : false;
   const isProbe = body.type === "probe";
+  const isComet = body.type === "comet";
   const isMoon = body.type === "moon";
   const isStar = body.type === "star";
   const details = body.details;
 
-  const typeLabel = getTypeLabel(body);
-
-  const surfaceGravity =
-    !isProbe && body.mass > 0 && body.radius > 1 ? ((G_KM3 * body.mass) / body.radius ** 2) * 1e6 : null;
-  const escapeVelocity =
-    !isProbe && body.mass > 0 && body.radius > 1 ? Math.sqrt((2 * G_KM3 * body.mass) / body.radius) : null;
-
-  // density = mass / (4/3 * pi * r^3), r in m, mass in kg → kg/m^3
-  const meanDensity =
-    !isProbe && body.mass > 0 && body.radius > 1 ? body.mass / ((4 / 3) * Math.PI * (body.radius * 1000) ** 3) : null;
+  const hasSurface = !isProbe && body.mass > 0 && body.radius > 1;
+  const surfaceGravity = hasSurface ? ((G_KM3 * body.mass) / body.radius ** 2) * 1e6 : null;
+  const escapeVelocity = hasSurface ? Math.sqrt((2 * G_KM3 * body.mass) / body.radius) : null;
+  const meanDensity = hasSurface ? body.mass / ((4 / 3) * Math.PI * (body.radius * 1000) ** 3) : null;
 
   let perihelion: number | null = null;
   let aphelion: string | null = null;
@@ -198,6 +186,7 @@ export function InfoPanel() {
   let hillSphere: number | null = null;
 
   const orbitsSun = body.parentId === "sun" || body.parentId === undefined;
+  const parentName = info.parentBody?.name ?? "Sun";
   const periLabel = orbitsSun ? "Perihelion" : "Periapsis";
   const apoLabel = orbitsSun ? "Aphelion" : "Apoapsis";
 
@@ -216,11 +205,8 @@ export function InfoPanel() {
       orbitalEnergy = -mu / (2 * a);
     }
 
-    if ((body.type === "planet" || body.type === "dwarf-planet") && body.parentId) {
-      const parent = info.parentBody;
-      if (parent) {
-        hillSphere = a * Math.cbrt(body.mass / (3 * parent.mass));
-      }
+    if ((body.type === "planet" || body.type === "dwarf-planet") && body.parentId && info.parentBody) {
+      hillSphere = a * Math.cbrt(body.mass / (3 * info.parentBody.mass));
     }
   }
 
@@ -231,194 +217,196 @@ export function InfoPanel() {
         : `${(orbit.semiMajorAxis / AU_KM).toFixed(4)} AU`
       : null;
 
-  const childSectionTitle = isStar ? "Planet Distances" : isMoon ? "Sub-satellite Distances" : "Moon Distances";
+  const formatParentDistance = (km: number) =>
+    orbitsSun ? `${(km / AU_KM).toFixed(km < 10 * AU_KM ? 3 : 2)} AU` : `${Math.round(km).toLocaleString()} km`;
+
+  const series = orbit && state ? sampleOrbit(orbit, info.simTime) : null;
+  const childSectionTitle = isStar ? "Planet distances" : isMoon ? "Sub-satellite distances" : "Moon distances";
+
+  let hero: { label: string; number: string; unit: string; sub?: string };
+  if (state && orbit && !isStar) {
+    const r = state.orbitalRadius;
+    hero = orbitsSun
+      ? {
+          label: "Distance from the Sun",
+          number: (r / AU_KM).toFixed(r < 10 * AU_KM ? 3 : 2),
+          unit: "AU",
+          sub: formatDistance(r),
+        }
+      : { label: `Distance from ${parentName}`, number: Math.round(r).toLocaleString(), unit: "km" };
+  } else {
+    hero = { label: "Radius", number: body.radius.toLocaleString(), unit: "km" };
+  }
+
+  const stats: { label: string; value: string }[] = isStar
+    ? [
+        { label: "Mass", value: formatMass(body.mass) },
+        { label: "Gravity", value: surfaceGravity !== null ? `${surfaceGravity.toFixed(0)} m/s²` : "—" },
+        {
+          label: "Temperature",
+          value: details?.meanTemperature !== undefined ? `${details.meanTemperature.toLocaleString()} K` : "—",
+        },
+      ]
+    : [
+        { label: "Speed", value: state ? `${state.velocity.toFixed(2)} km/s` : "—" },
+        {
+          label: isHyperbolic ? "Trajectory" : "Orbit period",
+          value: orbit ? (isHyperbolic ? "Escaping" : formatPeriod(orbit.period)) : "—",
+        },
+        { label: "Eccentricity", value: orbit ? orbit.eccentricity.toFixed(4) : "—" },
+      ];
 
   return (
-    <div className="right-panel-stack">
-      {/* Top panel: body data */}
-      <div className="panel right-panel-top">
-        <div className="panel-header">
-          <div className="panel-title">
-            <span className={`body-dot large ${isProbe ? "diamond" : ""}`} style={{ backgroundColor: body.color }} />
-            {body.name}
-          </div>
-          <button type="button" className="panel-collapse-btn" onClick={toggleRightPanel} title="Collapse panel">
-            »
-          </button>
+    <div className="overview">
+      <TargetPicker body={body} kind={getTypeLabel(body)} />
+
+      <div>
+        <div className="label">{hero.label}</div>
+        <div className="hero-value">
+          <span className="hero-number">{hero.number}</span>
+          <span className="hero-unit">{hero.unit}</span>
         </div>
-        <div className="right-panel-content">
-          <div className="info-type">{typeLabel}</div>
-
-          {!isProbe && body.type !== "comet" && (
-            <div className="info-section">
-              <div className="info-section-title">Physical</div>
-              <InfoRow label="Radius" value={`${body.radius.toLocaleString()} km`} />
-              <InfoRow label="Mass" value={formatMass(body.mass)} />
-              {meanDensity !== null && <InfoRow label="Density" value={`${meanDensity.toFixed(0)} kg/m³`} />}
-              {surfaceGravity !== null && <InfoRow label="Surface gravity" value={`${surfaceGravity.toFixed(2)} m/s²`} />}
-              {escapeVelocity !== null && <InfoRow label="Escape velocity" value={`${escapeVelocity.toFixed(2)} km/s`} />}
-              {details?.meanTemperature !== undefined && (
-                <InfoRow
-                  label="Temperature"
-                  value={`${details.meanTemperature} K (${(details.meanTemperature - 273.15).toFixed(0)} °C)`}
-                />
-              )}
-              {details?.rotationPeriod !== undefined && (
-                <InfoRow label="Rotation period" value={formatRotationPeriod(details.rotationPeriod)} />
-              )}
-              {details?.axialTilt !== undefined && (
-                <InfoRow label="Axial tilt" value={`${details.axialTilt.toFixed(2)}°`} />
-              )}
-              {details?.knownMoons !== undefined && <InfoRow label="Known moons" value={`${details.knownMoons}`} />}
-              {details?.discoveryYear !== undefined && <InfoRow label="Discovered" value={`${details.discoveryYear}`} />}
-            </div>
-          )}
-
-          {isProbe && (
-            <div className="info-section">
-              <div className="info-section-title">Spacecraft</div>
-              <InfoRow label="Mass" value={`${body.mass.toLocaleString()} kg`} />
-              {details?.launchDate && <InfoRow label="Launch date" value={details.launchDate} />}
-              {details?.status && <InfoRow label="Status" value={details.status} />}
-            </div>
-          )}
-
-          {body.type === "comet" && (
-            <div className="info-section">
-              <div className="info-section-title">Comet</div>
-              <InfoRow label="Nucleus radius" value={`${body.radius} km`} />
-              {details?.discoveryYear !== undefined && (
-                <InfoRow
-                  label="Discovered"
-                  value={details.discoveryYear < 0 ? `${Math.abs(details.discoveryYear)} BC` : `${details.discoveryYear}`}
-                />
-              )}
-              {details?.lastPerihelion && <InfoRow label="Last perihelion" value={details.lastPerihelion} />}
-              {details?.nextPerihelion && <InfoRow label="Next perihelion" value={details.nextPerihelion} />}
-            </div>
-          )}
-
-          {orbit && (
-            <div className="info-section">
-              <div className="info-section-title">Orbital</div>
-              {smaDisplay !== null && <InfoRow label="Semi-major axis" value={smaDisplay} />}
-              <InfoRow label="Eccentricity" value={orbit.eccentricity.toFixed(4)} />
-              <InfoRow label="Inclination" value={`${orbit.inclination.toFixed(3)}°`} />
-              {!isHyperbolic && <InfoRow label="Period" value={formatPeriod(orbit.period)} />}
-              {perihelion !== null && <InfoRow label={periLabel} value={formatDistance(perihelion)} />}
-              {aphelion !== null && <InfoRow label={apoLabel} value={aphelion} />}
-              {orbitalEnergy !== null && (
-                <InfoRow label="Orbital energy" value={`${orbitalEnergy.toExponential(3)} km²/s²`} />
-              )}
-              {hillSphere !== null && <InfoRow label="Hill sphere" value={formatDistance(hillSphere)} />}
-            </div>
-          )}
-
-          {state && !isStar && (
-            <div className="info-section">
-              <div className="info-section-title">Live Position</div>
-              {info.sunDistance !== null && info.sunDistance > 0 && (
-                <InfoRow
-                  label="From Sun"
-                  value={`${formatDistance(info.sunDistance)} (${(info.sunDistance / AU_KM).toFixed(4)} AU)`}
-                />
-              )}
-              {info.parentBody && info.parentDistance !== null && info.parentBody.id !== info.centerBodyId && (
-                <InfoRow label={`From ${info.parentBody.name}`} value={formatDistance(info.parentDistance)} />
-              )}
-              <InfoRow label="Velocity" value={`${state.velocity.toFixed(2)} km/s`} />
-              <InfoRow label="X (ecliptic)" value={formatDistance(state.position.x)} />
-              <InfoRow label="Y (ecliptic)" value={formatDistance(state.position.y)} />
-              <InfoRow label="True anomaly" value={formatDegrees(state.trueAnomaly)} />
-            </div>
-          )}
-
-          {info.childDistances.length > 0 && (
-            <div className="info-section">
-              <div className="info-section-title">{childSectionTitle}</div>
-              {info.childDistances.map((m) => (
-                <InfoRow key={m.name} label={m.name} value={formatDistance(m.distance)} />
-              ))}
-            </div>
-          )}
-        </div>
+        {hero.sub && <div className="hero-sub tnum">{hero.sub}</div>}
       </div>
 
-      {/* Info panel toggle + collapsible bottom panel */}
-      <div className={`panel right-panel-bottom${infoPanelOpen ? "" : " collapsed"}`}>
-        <div className="panel-header info-panel-header" onClick={() => setInfoPanelOpen((v) => !v)}>
-          <div className="panel-title">Info</div>
-          <span className={`info-panel-chevron${infoPanelOpen ? " open" : ""}`}>&#9662;</span>
-        </div>
-        {infoPanelOpen && (
-          <div className="right-panel-content">
-            {bodyDescription && (
-              <InfoBox
-                id={`body-${body.id}`}
-                title={`About ${body.name}`}
-                color={body.color}
-                description={bodyDescription}
-                defaultOpen
-              />
-            )}
-            {activeLayers.map((layer) => (
-              <InfoBox
-                key={layer.id}
-                id={`layer-${layer.id}`}
-                title={layer.title}
-                color={layer.accent}
-                description={layer.body}
-              />
-            ))}
+      <div className="stats">
+        {stats.map((s) => (
+          <div key={s.label}>
+            <div className="label">{s.label}</div>
+            <div className="stat-value tnum">{s.value}</div>
           </div>
-        )}
+        ))}
       </div>
+
+      {series && orbit && (
+        <>
+          <LineChart
+            title={`Distance from ${parentName}`}
+            times={series.times}
+            values={series.distance}
+            nowIndex={series.nowIndex}
+            format={formatParentDistance}
+          />
+          <LineChart
+            title="Speed"
+            times={series.times}
+            values={series.speed}
+            nowIndex={series.nowIndex}
+            format={(v) => `${v.toFixed(2)} km/s`}
+          />
+          {state && (
+            <OrbitDiagram orbit={orbit} trueAnomaly={state.trueAnomaly} color={body.color} parentName={parentName} />
+          )}
+        </>
+      )}
+
+      {orbit && (
+        <Details title="Orbit">
+          {smaDisplay !== null && <Detail label="Semi-major axis" value={smaDisplay} />}
+          <Detail label="Inclination" value={`${orbit.inclination.toFixed(3)}°`} />
+          {perihelion !== null && <Detail label={periLabel} value={formatDistance(perihelion)} />}
+          {aphelion !== null && <Detail label={apoLabel} value={aphelion} />}
+          {orbitalEnergy !== null && (
+            <Detail label="Orbital energy" value={`${orbitalEnergy.toExponential(3)} km²/s²`} />
+          )}
+          {hillSphere !== null && <Detail label="Hill sphere" value={formatDistance(hillSphere)} />}
+          {state && <Detail label="True anomaly" value={formatDegrees(state.trueAnomaly)} />}
+          {state && <Detail label="X (ecliptic)" value={formatDistance(state.position.x)} />}
+          {state && <Detail label="Y (ecliptic)" value={formatDistance(state.position.y)} />}
+          {info.parentBody &&
+            info.parentDistance !== null &&
+            info.parentBody.id !== info.centerBodyId &&
+            info.sunDistance !== null && <Detail label="From Sun" value={formatDistance(info.sunDistance)} />}
+        </Details>
+      )}
+
+      {!isProbe && !isComet && (
+        <Details title="Physical">
+          <Detail label="Radius" value={`${body.radius.toLocaleString()} km`} />
+          <Detail label="Mass" value={formatMass(body.mass)} />
+          {meanDensity !== null && <Detail label="Density" value={`${meanDensity.toFixed(0)} kg/m³`} />}
+          {surfaceGravity !== null && <Detail label="Surface gravity" value={`${surfaceGravity.toFixed(2)} m/s²`} />}
+          {escapeVelocity !== null && <Detail label="Escape velocity" value={`${escapeVelocity.toFixed(2)} km/s`} />}
+          {details?.meanTemperature !== undefined && (
+            <Detail
+              label="Temperature"
+              value={`${details.meanTemperature} K (${(details.meanTemperature - 273.15).toFixed(0)} °C)`}
+            />
+          )}
+          {details?.rotationPeriod !== undefined && (
+            <Detail label="Rotation period" value={formatRotationPeriod(details.rotationPeriod)} />
+          )}
+          {details?.axialTilt !== undefined && <Detail label="Axial tilt" value={`${details.axialTilt.toFixed(2)}°`} />}
+          {details?.knownMoons !== undefined && <Detail label="Known moons" value={`${details.knownMoons}`} />}
+          {details?.discoveryYear !== undefined && <Detail label="Discovered" value={`${details.discoveryYear}`} />}
+        </Details>
+      )}
+
+      {isProbe && (
+        <Details title="Spacecraft">
+          <Detail label="Mass" value={`${body.mass.toLocaleString()} kg`} />
+          {details?.launchDate && <Detail label="Launch date" value={details.launchDate} />}
+          {details?.status && <Detail label="Status" value={details.status} />}
+        </Details>
+      )}
+
+      {isComet && (
+        <Details title="Comet">
+          <Detail label="Nucleus radius" value={`${body.radius} km`} />
+          {details?.discoveryYear !== undefined && (
+            <Detail
+              label="Discovered"
+              value={details.discoveryYear < 0 ? `${Math.abs(details.discoveryYear)} BC` : `${details.discoveryYear}`}
+            />
+          )}
+          {details?.lastPerihelion && <Detail label="Last perihelion" value={details.lastPerihelion} />}
+          {details?.nextPerihelion && <Detail label="Next perihelion" value={details.nextPerihelion} />}
+        </Details>
+      )}
+
+      {info.childDistances.length > 0 && (
+        <Details title={childSectionTitle}>
+          {info.childDistances.map((m) => (
+            <Detail key={m.name} label={m.name} value={formatDistance(m.distance)} />
+          ))}
+        </Details>
+      )}
+
+      {bodyDescription && (
+        <section>
+          <h3 className="section-title">About</h3>
+          <p className="prose">{bodyDescription}</p>
+        </section>
+      )}
+
+      {activeLayers.length > 0 && (
+        <section>
+          <h3 className="section-title">Visible regions</h3>
+          {activeLayers.map((layer) => (
+            <p key={layer.id} className="prose">
+              <span style={{ color: "var(--text)" }}>{layer.title}.</span> {layer.body}
+            </p>
+          ))}
+        </section>
+      )}
     </div>
   );
 }
 
-function InfoBox({
-  id,
-  title,
-  color,
-  description,
-  defaultOpen = false,
-}: {
-  id: string;
-  title: string;
-  color: string;
-  description: string;
-  defaultOpen?: boolean;
-}) {
-  const [open, setOpen] = useState(defaultOpen);
-
-  // Reset open state when the info box identity changes (e.g. selecting a different body).
-  // biome-ignore lint/correctness/useExhaustiveDependencies: intentionally reset on id change
-  useEffect(() => {
-    setOpen(defaultOpen);
-  }, [id]);
-
+function Details({ title, children }: { title: string; children: React.ReactNode }) {
   return (
-    <div className={`info-box${open ? " open" : ""}`} style={{ ["--box-color" as string]: color }}>
-      <div className="info-box-header" onClick={() => setOpen((v) => !v)}>
-        <span className="info-box-dot" style={{ backgroundColor: color }} />
-        <span className="info-box-title">{title}</span>
-        <span className="info-box-chevron">{open ? "\u25BE" : "\u25B8"}</span>
-      </div>
-      <div className="info-box-body">
-        <div className="info-box-body-inner">
-          <p className="info-box-text">{description}</p>
-        </div>
-      </div>
-    </div>
+    <section>
+      <h3 className="section-title">{title}</h3>
+      <dl className="details">{children}</dl>
+    </section>
   );
 }
 
-function InfoRow({ label, value }: { label: string; value: string }) {
+function Detail({ label, value }: { label: string; value: string }) {
   return (
-    <div className="info-row">
-      <span className="info-label">{label}</span>
-      <span className="info-value">{value}</span>
+    <div className="detail">
+      <dt>{label}</dt>
+      <dd>{value}</dd>
     </div>
   );
 }

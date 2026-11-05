@@ -17,11 +17,11 @@ export function ZoomControls() {
   }, [applyZoomDelta, viewMode]);
 
   return (
-    <div className="zoom-controls">
-      <button type="button" className="zoom-btn" onClick={zoomIn} title="Zoom in">
+    <div className="scene-overlay zoom-controls">
+      <button type="button" className="round-btn pressable" onClick={zoomIn} aria-label="Zoom in">
         +
       </button>
-      <button type="button" className="zoom-btn" onClick={zoomOut} title="Zoom out">
+      <button type="button" className="round-btn pressable" onClick={zoomOut} aria-label="Zoom out">
         −
       </button>
     </div>

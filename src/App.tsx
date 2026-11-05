@@ -1,6 +1,5 @@
 import { useEffect } from "react";
-import { BodySelector, Canvas, Canvas3D, InfoPanel, ScaleBar, TimeControls } from "./components";
-import { ZoomControls } from "./components/ZoomControls";
+import { Canvas, Canvas3D, Scene, Sidebar, TimeControls } from "./components";
 import { SHORTCUT_BODIES } from "./core/data";
 import { useSimStore } from "./store";
 
@@ -23,9 +22,9 @@ export function App() {
   const toggleEclipticPlane = useSimStore((s) => s.toggleEclipticPlane);
   const toggleFullOrbits = useSimStore((s) => s.toggleFullOrbits);
   const toggleShowComets = useSimStore((s) => s.toggleShowComets);
+  const toggleProbeModels = useSimStore((s) => s.toggleProbeModels);
   const viewMode = useSimStore((s) => s.viewMode);
-  const leftPanelOpen = useSimStore((s) => s.leftPanelOpen);
-  const rightPanelOpen = useSimStore((s) => s.rightPanelOpen);
+  const sidebarOpen = useSimStore((s) => s.rightPanelOpen);
 
   useEffect(() => {
     init();
@@ -93,6 +92,9 @@ export function App() {
         case "g":
           toggleShowComets();
           break;
+        case "r":
+          if (useSimStore.getState().viewMode === "3d") toggleProbeModels();
+          break;
       }
     };
 
@@ -116,21 +118,13 @@ export function App() {
     toggleEclipticPlane,
     toggleFullOrbits,
     toggleShowComets,
+    toggleProbeModels,
   ]);
 
-  const appClasses = ["app", !leftPanelOpen ? "left-collapsed" : "", !rightPanelOpen ? "right-collapsed" : ""]
-    .filter(Boolean)
-    .join(" ");
-
   return (
-    <div className={appClasses}>
-      <BodySelector />
-      <div className="viewport">
-        {viewMode === "2d" ? <Canvas /> : <Canvas3D />}
-        <ScaleBar />
-        <ZoomControls />
-      </div>
-      <InfoPanel />
+    <div className={`app${sidebarOpen ? "" : " sidebar-hidden"}`}>
+      <Scene>{viewMode === "2d" ? <Canvas /> : <Canvas3D />}</Scene>
+      {sidebarOpen && <Sidebar />}
       <TimeControls />
     </div>
   );
